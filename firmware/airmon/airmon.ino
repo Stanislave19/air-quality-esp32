@@ -13,7 +13,8 @@ Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 Adafruit_AHTX0 aht;
 ScioSense_ENS160 ens(ENS160_I2CADDR_1);  // address 0x53
 
-int level = 0;               // 0 good, 1 ok, 2 ventilate, 3 bad, -1 warmup
+int level = 0;               // 0 good, 1 ok, 2 ventilate, 3 bad, -1 warmup / data not valid
+int valid = 3;               // ENS160 validity flag: 0 ok, 1 warm-up, 2 initial start-up, 3 invalid
 unsigned long lastSample = 0;
 unsigned long lastBlink = 0;
 bool ledOn = false;
@@ -25,13 +26,24 @@ int classify(int eco2) {
   return 3;
 }
 
+// ENS160 DATA_STATUS (0x20), bits 3:2 = validity flag (datasheet v1.3, table 26).
+// The library reads this register but does not expose it, so read it directly.
+// On I2C error return 3 (treat data as not valid).
+int readValidity() {
+  Wire.beginTransmission(ENS160_I2CADDR_1);
+  Wire.write(ENS160_REG_DATA_STATUS);
+  if (Wire.endTransmission() != 0) return 3;
+  if (Wire.requestFrom(ENS160_I2CADDR_1, 1) != 1) return 3;
+  return (Wire.read() >> 2) & 0x03;
+}
+
 const char* levelName(int l) {
   switch (l) {
     case 0: return "GOOD";
     case 1: return "OK";
     case 2: return "VENTILATE";
     case 3: return "BAD AIR!";
-    default: return "WARMUP";
+    default: return "WAIT";
   }
 }
 
@@ -50,7 +62,7 @@ void setup() {
   oled.println("Air monitor");
   oled.println("Starting...");
   oled.display();
-  Serial.println("ms,eco2,tvoc,aqi,temp,rh,level");
+  Serial.println("ms,eco2,tvoc,aqi,temp,rh,level,valid");
 }
 
 void loop() {
@@ -69,7 +81,9 @@ void loop() {
     float t = temp.temperature;
     float rh = hum.relative_humidity;
 
-    level = (now < WARMUP_MS) ? -1 : classify(eco2);
+    valid = readValidity();
+    // timer kept as a backup in case the flag misbehaves
+    level = (valid != 0 || now < WARMUP_MS) ? -1 : classify(eco2);
 
     Serial.print(now); Serial.print(',');
     Serial.print(eco2); Serial.print(',');
@@ -77,7 +91,8 @@ void loop() {
     Serial.print(aqi); Serial.print(',');
     Serial.print(t, 1); Serial.print(',');
     Serial.print(rh, 1); Serial.print(',');
-    Serial.println(level);
+    Serial.print(level); Serial.print(',');
+    Serial.println(valid);
 
     oled.clearDisplay();
     oled.setTextSize(1);
@@ -99,6 +114,7 @@ void loop() {
     oled.setCursor(0, 54);
     oled.print("Air: ");
     oled.print(levelName(level));
+    if (level < 0) { oled.print(" v="); oled.print(valid); }  // why we wait: 1 warm-up, 2 start-up, 3 invalid
     oled.display();
   }
 

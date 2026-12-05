@@ -2,7 +2,9 @@
 
 Запуск:  python pc/logger.py COM3
 Зупинка: Ctrl+C. Дані дописуються. Якщо кабель випав, скрипт сам перепідключається.
-Формат рядка від плати: ms,eco2,tvoc,aqi,temp,rh,level   (level -1 = розігрів)
+Формат рядка від плати: ms,eco2,tvoc,aqi,temp,rh,level,valid
+  level -1 = дані ще недостовірні (розігрів/старт сенсора), valid = флаг ENS160:
+  0 норма, 1 розігрів, 2 початковий запуск, 3 некоректний вихід (або помилка I2C).
 Час (UTC) ставить ПК, бо в ESP32 немає годинника.
 """
 import csv, os, sqlite3, sys, time
@@ -10,20 +12,20 @@ from datetime import datetime, timezone
 
 DB = os.path.join("data", "air.db")
 CSV = os.path.join("data", "raw.csv")
-FIELDS = ["ts_utc", "ms", "eco2", "tvoc", "aqi", "temp", "rh", "level"]
+FIELDS = ["ts_utc", "ms", "eco2", "tvoc", "aqi", "temp", "rh", "level", "valid"]
 
 
 def parse_line(line):
-    """Повертає (ms, eco2, tvoc, aqi, temp, rh, level) або None для сміття/заголовка."""
+    """Повертає (ms, eco2, tvoc, aqi, temp, rh, level, valid) або None для сміття/заголовка."""
     parts = line.strip().split(",")
-    if len(parts) != 7:
+    if len(parts) != 8:
         return None
     try:
-        ms, eco2, tvoc, aqi, level = (int(parts[i]) for i in (0, 1, 2, 3, 6))
+        ms, eco2, tvoc, aqi, level, valid = (int(parts[i]) for i in (0, 1, 2, 3, 6, 7))
         temp, rh = float(parts[4]), float(parts[5])
     except ValueError:
         return None
-    return ms, eco2, tvoc, aqi, temp, rh, level
+    return ms, eco2, tvoc, aqi, temp, rh, level, valid
 
 
 def open_db():
@@ -32,7 +34,7 @@ def open_db():
     con.execute(
         "CREATE TABLE IF NOT EXISTS measurements ("
         "ts_utc TEXT NOT NULL, ms INTEGER, eco2 INTEGER, tvoc INTEGER, aqi INTEGER, "
-        "temp REAL, rh REAL, level INTEGER)"
+        "temp REAL, rh REAL, level INTEGER, valid INTEGER)"
     )
     con.commit()
     return con
@@ -59,7 +61,7 @@ def main():
                         continue
                     ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     row = (ts,) + rec
-                    con.execute("INSERT INTO measurements VALUES (?,?,?,?,?,?,?,?)", row)
+                    con.execute("INSERT INTO measurements VALUES (?,?,?,?,?,?,?,?,?)", row)
                     con.commit()
                     w.writerow(row); f.flush()
                     n += 1

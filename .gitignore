@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Дані: сира база не комітиться (двійкова), CSV комітимо на контрольних точках
+data/*.db
+data/*.db-journal
+# Секрети (якщо колись з'являться Wi-Fi/Telegram)
+secrets.h
+.env
+# IDE
+.vscode/
+.idea/

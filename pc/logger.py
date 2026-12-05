@@ -1,0 +1,78 @@
+"""Запис вимірювань з ESP32 (COM-порт) у SQLite і CSV.
+
+Запуск:  python pc/logger.py COM3
+Зупинка: Ctrl+C. Дані дописуються. Якщо кабель випав, скрипт сам перепідключається.
+Формат рядка від плати: ms,eco2,tvoc,aqi,temp,rh,level   (level -1 = розігрів)
+Час (UTC) ставить ПК, бо в ESP32 немає годинника.
+"""
+import csv, os, sqlite3, sys, time
+from datetime import datetime, timezone
+
+DB = os.path.join("data", "air.db")
+CSV = os.path.join("data", "raw.csv")
+FIELDS = ["ts_utc", "ms", "eco2", "tvoc", "aqi", "temp", "rh", "level"]
+
+
+def parse_line(line):
+    """Повертає (ms, eco2, tvoc, aqi, temp, rh, level) або None для сміття/заголовка."""
+    parts = line.strip().split(",")
+    if len(parts) != 7:
+        return None
+    try:
+        ms, eco2, tvoc, aqi, level = (int(parts[i]) for i in (0, 1, 2, 3, 6))
+        temp, rh = float(parts[4]), float(parts[5])
+    except ValueError:
+        return None
+    return ms, eco2, tvoc, aqi, temp, rh, level
+
+
+def open_db():
+    os.makedirs("data", exist_ok=True)
+    con = sqlite3.connect(DB)
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS measurements ("
+        "ts_utc TEXT NOT NULL, ms INTEGER, eco2 INTEGER, tvoc INTEGER, aqi INTEGER, "
+        "temp REAL, rh REAL, level INTEGER)"
+    )
+    con.commit()
+    return con
+
+
+def main():
+    import serial  # імпорт тут, щоб parse_line можна було тестувати без pyserial
+
+    port = sys.argv[1] if len(sys.argv) > 1 else "COM3"
+    con = open_db()
+    new_csv = not os.path.exists(CSV)
+    f = open(CSV, "a", newline="", encoding="utf-8")
+    w = csv.writer(f)
+    if new_csv:
+        w.writerow(FIELDS)
+    print(f"Пишу з {port} у {DB} та {CSV}. Ctrl+C - зупинити.")
+    n = 0
+    while True:
+        try:
+            with serial.Serial(port, 115200, timeout=2) as ser:
+                while True:
+                    rec = parse_line(ser.readline().decode("utf-8", errors="ignore"))
+                    if rec is None:
+                        continue
+                    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    row = (ts,) + rec
+                    con.execute("INSERT INTO measurements VALUES (?,?,?,?,?,?,?,?)", row)
+                    con.commit()
+                    w.writerow(row); f.flush()
+                    n += 1
+                    if n % 12 == 1:  # раз на хвилину показуємо, що живе
+                        print(row)
+        except serial.SerialException as e:
+            print(f"Порт недоступний ({e}). Повтор через 10 с...")
+            time.sleep(10)
+        except KeyboardInterrupt:
+            print(f"\nЗупинено. Записано рядків: {n}")
+            break
+    f.close(); con.close()
+
+
+if __name__ == "__main__":
+    main()

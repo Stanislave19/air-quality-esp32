@@ -9,6 +9,7 @@
 #define SAMPLE_MS 5000UL
 #define WARMUP_MS 180000UL   // ENS160 warm-up
 #define HYST_PPM 50
+#define LOST_LIMIT 6          // 6 bad samples in a row (30 s) -> re-init sensors
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 Adafruit_AHTX0 aht;
@@ -17,6 +18,7 @@ ScioSense_ENS160 ens(ENS160_I2CADDR_1);  // address 0x53
 int level = 0;               // 0 good, 1 ok, 2 ventilate, 3 bad, -1 warmup / data not valid
 int valid = 3;               // ENS160 validity flag: 0 ok, 1 warm-up, 2 initial start-up, 3 invalid
 unsigned long lastSample = 0;
+int ensLost = 0, ahtLost = 0;  // consecutive samples without a working sensor
 unsigned long lastBlink = 0;
 bool ledOn = false;
 
@@ -37,15 +39,23 @@ int updateLevel(int cur, int eco2) {
   return cur;
 }
 
-// ENS160 DATA_STATUS (0x20), bits 3:2 = validity flag (datasheet v1.3, table 26).
-// The library reads this register but does not expose it, so read it directly.
-// On I2C error return 3 (treat data as not valid).
-int readValidity() {
+// ENS160 DATA_STATUS (0x20), datasheet v1.3, table 26: bit 7 STATAS (opmode running),
+// bit 6 STATER (error), bits 3:2 validity flag. The library does not expose it, so read it directly.
+// Returns -1 on I2C error.
+int readStatus() {
   Wire.beginTransmission(ENS160_I2CADDR_1);
   Wire.write(ENS160_REG_DATA_STATUS);
-  if (Wire.endTransmission() != 0) return 3;
-  if (Wire.requestFrom(ENS160_I2CADDR_1, 1) != 1) return 3;
-  return (Wire.read() >> 2) & 0x03;
+  if (Wire.endTransmission() != 0) return -1;
+  if (Wire.requestFrom(ENS160_I2CADDR_1, 1) != 1) return -1;
+  return Wire.read();
+}
+
+// After a power loss ENS160 comes back in sleep mode and AHT21 uncalibrated: set them up again.
+void initSensors() {
+  aht.begin();
+  if (ens.begin()) ens.setMode(ENS160_OPMODE_STD);
+  oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  oled.setTextColor(SSD1306_WHITE);
 }
 
 const char* levelName(int l) {
@@ -66,8 +76,8 @@ void setup() {
   if (!aht.begin()) Serial.println("AHT fail");
   if (!ens.begin()) Serial.println("ENS fail");
   else ens.setMode(ENS160_OPMODE_STD);
-  oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
+  oled.clearDisplay();
   oled.setTextSize(1);
   oled.setCursor(0, 0);
   oled.println("Air monitor");
@@ -88,15 +98,26 @@ void loop() {
       t = roundf(temp.temperature * 10.0f) / 10.0f;
       rh = roundf(hum.relative_humidity * 10.0f) / 10.0f;
     }
+    bool fresh = false;
     if (ens.available()) {
       if (!isnan(t)) ens.set_envdata(t, rh);  // T/RH compensation (TEMP_IN/RH_IN)
-      ens.measure(true);
+      fresh = ens.measure(false);  // no waiting: a sleeping sensor must not hang the loop (new data every 1 s)
     }
     int eco2 = ens.geteCO2();
     int tvoc = ens.getTVOC();
     int aqi = ens.getAQI();
 
-    valid = readValidity();
+    int st = readStatus();
+    bool ensOk = st >= 0 && (st & 0x80) && !(st & 0x40) && fresh;
+    valid = ensOk ? (st >> 2) & 0x03 : 3;
+    if (valid == 0 && eco2 < 400) valid = 3;  // eCO2 range starts at 400 ppm
+
+    ensLost = ensOk ? 0 : ensLost + 1;
+    ahtLost = isnan(t) ? ahtLost + 1 : 0;
+    if (ensLost >= LOST_LIMIT || ahtLost >= LOST_LIMIT) {
+      initSensors();
+      ensLost = ahtLost = 0;
+    }
     // timer kept as a backup in case the flag misbehaves
     level = (valid != 0 || now < WARMUP_MS) ? -1 : updateLevel(level, eco2);
 

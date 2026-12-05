@@ -8,6 +8,7 @@
 #define LED_PIN 2            // onboard LED (also wire external LED here via resistor if needed)
 #define SAMPLE_MS 5000UL     // measurement period
 #define WARMUP_MS 180000UL   // ENS160 warm-up
+#define HYST_PPM 50          // level goes down only below (threshold - HYST_PPM)
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 Adafruit_AHTX0 aht;
@@ -19,11 +20,21 @@ unsigned long lastSample = 0;
 unsigned long lastBlink = 0;
 bool ledOn = false;
 
+const int TH[3] = {800, 1200, 2000};  // lower bounds of levels 1, 2, 3
+
 int classify(int eco2) {
-  if (eco2 < 800) return 0;
-  if (eco2 < 1200) return 1;
-  if (eco2 < 2000) return 2;
+  if (eco2 < TH[0]) return 0;
+  if (eco2 < TH[1]) return 1;
+  if (eco2 < TH[2]) return 2;
   return 3;
+}
+
+// Level with memory: rises at the threshold, falls only when eCO2 < threshold - HYST_PPM.
+int updateLevel(int cur, int eco2) {
+  int raw = classify(eco2);
+  if (cur < 0 || raw >= cur) return raw;
+  while (cur > raw && eco2 < TH[cur - 1] - HYST_PPM) cur--;
+  return cur;
 }
 
 // ENS160 DATA_STATUS (0x20), bits 3:2 = validity flag (datasheet v1.3, table 26).
@@ -83,7 +94,7 @@ void loop() {
 
     valid = readValidity();
     // timer kept as a backup in case the flag misbehaves
-    level = (valid != 0 || now < WARMUP_MS) ? -1 : classify(eco2);
+    level = (valid != 0 || now < WARMUP_MS) ? -1 : updateLevel(level, eco2);
 
     Serial.print(now); Serial.print(',');
     Serial.print(eco2); Serial.print(',');

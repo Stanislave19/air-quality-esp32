@@ -82,15 +82,19 @@ void loop() {
   if (now - lastSample >= SAMPLE_MS) {
     lastSample = now;
     sensors_event_t hum, temp;
-    aht.getEvent(&hum, &temp);
+    float t = NAN, rh = NAN;
+    if (aht.getEvent(&hum, &temp)) {
+      // round to 0.1 so the CSV holds exactly the values given to ENS160
+      t = roundf(temp.temperature * 10.0f) / 10.0f;
+      rh = roundf(hum.relative_humidity * 10.0f) / 10.0f;
+    }
     if (ens.available()) {
+      if (!isnan(t)) ens.set_envdata(t, rh);  // T/RH compensation (TEMP_IN/RH_IN)
       ens.measure(true);
     }
     int eco2 = ens.geteCO2();
     int tvoc = ens.getTVOC();
     int aqi = ens.getAQI();
-    float t = temp.temperature;
-    float rh = hum.relative_humidity;
 
     valid = readValidity();
     // timer kept as a backup in case the flag misbehaves

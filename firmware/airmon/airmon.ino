@@ -5,10 +5,10 @@
 #include <Adafruit_AHTX0.h>
 #include "ScioSense_ENS160.h"
 
-#define LED_PIN 2            // onboard LED (also wire external LED here via resistor if needed)
-#define SAMPLE_MS 5000UL     // measurement period
+#define LED_PIN 2            // onboard LED
+#define SAMPLE_MS 5000UL
 #define WARMUP_MS 180000UL   // ENS160 warm-up
-#define HYST_PPM 50          // level goes down only below (threshold - HYST_PPM)
+#define HYST_PPM 50
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 Adafruit_AHTX0 aht;
@@ -129,7 +129,7 @@ void loop() {
     oled.setCursor(0, 54);
     oled.print("Air: ");
     oled.print(levelName(level));
-    if (level < 0) { oled.print(" v="); oled.print(valid); }  // why we wait: 1 warm-up, 2 start-up, 3 invalid
+    if (level < 0) { oled.print(" v="); oled.print(valid); }
     oled.display();
   }
 

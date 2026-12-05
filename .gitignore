@@ -8,6 +8,9 @@ data/*.db-journal
 # Секрети (якщо колись з'являться Wi-Fi/Telegram)
 secrets.h
 .env
+# Локальні робочі файли
+CLAUDE.md
+.claude/
 # IDE
 .vscode/
 .idea/

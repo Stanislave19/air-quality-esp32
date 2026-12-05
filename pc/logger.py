@@ -52,13 +52,22 @@ def main():
         w.writerow(FIELDS)
     print(f"Пишу з {port} у {DB} та {CSV}. Ctrl+C - зупинити.")
     n = 0
+    last_ms = None
     while True:
         try:
-            with serial.Serial(port, 115200, timeout=2) as ser:
+            ser = serial.Serial()
+            ser.port, ser.baudrate, ser.timeout = port, 115200, 2
+            # DTR/RTS керують EN/IO0 через схему автоскидання: не смикати їх, інакше ESP32 перезапуститься
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            with ser:
                 while True:
                     rec = parse_line(ser.readline().decode("utf-8", errors="ignore"))
-                    if rec is None:
+                    # той самий ms = повтор того самого рядка (бачили після відкриття порту), не пишемо
+                    if rec is None or rec[0] == last_ms:
                         continue
+                    last_ms = rec[0]
                     ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     row = (ts,) + rec
                     con.execute("INSERT INTO measurements VALUES (?,?,?,?,?,?,?,?,?)", row)
@@ -69,7 +78,11 @@ def main():
                         print(row)
         except serial.SerialException as e:
             print(f"Порт недоступний ({e}). Повтор через 10 с...")
-            time.sleep(10)
+            try:
+                time.sleep(10)
+            except KeyboardInterrupt:
+                print(f"\nЗупинено. Записано рядків: {n}")
+                break
         except KeyboardInterrupt:
             print(f"\nЗупинено. Записано рядків: {n}")
             break

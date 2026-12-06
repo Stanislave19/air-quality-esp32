@@ -44,6 +44,10 @@ def main():
     import serial  # імпорт тут, щоб parse_line можна було тестувати без pyserial
 
     port = sys.argv[1] if len(sys.argv) > 1 else "COM3"
+    if os.name == "nt":
+        # не дати Windows заснути від бездіяльності, поки логер працює (ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
     con = open_db()
     new_csv = not os.path.exists(CSV)
     f = open(CSV, "a", newline="", encoding="utf-8")
